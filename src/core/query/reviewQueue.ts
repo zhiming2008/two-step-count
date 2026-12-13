@@ -45,6 +45,23 @@ export function filterByFingerprint(txs: Tx[], fps: Set<string>): Tx[] {
 }
 
 /**
+ * 保存后推进到哪一条。
+ *
+ * - 回看模式、或当前这条已处理过（用户手动倒回去改备注）→ 顺序走下一行；
+ * - 否则（正常补备注流）→ 跳到下一个未处理项。
+ *
+ * 反例：从第 16 条一路点"上一条"回到第 8 条，回车时若仍走
+ * findNextUnreviewed，会跳过 9~15 这些已处理条目、直接弹回第 16 条 ——
+ * 用户会觉得"回车把我扔回最新那条"。顺序推进才符合此时的心理预期。
+ */
+export function nextAfterSave(list: Tx[], fromIndex: number, replay: boolean): number | null {
+  if (replay || list[fromIndex]?.reviewed === true) {
+    return nextSequential(list, fromIndex);
+  }
+  return findNextUnreviewed(list, fromIndex);
+}
+
+/**
  * 从 fromIndex 之后找下一个未处理条目的下标（环形：走到末尾再从头）。
  * 找不到（全部已处理）返回 null。
  */

@@ -9,6 +9,7 @@ import {
   findFirstUnreviewed,
   findNextUnreviewed,
   latestBatchFingerprints,
+  nextAfterSave,
   nextSequential,
 } from '../src/core/query/reviewQueue';
 
@@ -110,6 +111,43 @@ describe('回看模式（从头再看一遍）', () => {
     const allDone = [tx('1', 100, true), tx('2', 200, true)];
     expect(findNextUnreviewed(allDone, 0)).toBeNull(); // 旧行为（bug）
     expect(nextSequential(allDone, 0)).toBe(1); // 新行为（修复）
+  });
+});
+
+describe('保存后推进（nextAfterSave）', () => {
+  /** 第 1~15 条已处理，第 16 条起未处理 —— 复刻真实场景 */
+  const list = [
+    ...Array.from({ length: 15 }, (_, i) => tx(`r${i + 1}`, (i + 1) * 100, true)),
+    tx('u16', 1600),
+    tx('u17', 1700),
+  ];
+
+  it('关键回归：倒回第 8 条后回车，应到第 9 条而不是弹回第 16 条', () => {
+    // 旧行为：findNextUnreviewed 跳过 9~15，直接给 15（第 16 条）
+    expect(findNextUnreviewed(list, 7)).toBe(15);
+    // 修复：编辑已处理条目时顺序走
+    expect(nextAfterSave(list, 7, false)).toBe(8);
+  });
+
+  it('补新条目时仍跳到下一个未处理（跳过已处理的）', () => {
+    const holes = [tx('a', 100, true), tx('b', 200), tx('c', 300, true), tx('d', 400)];
+    expect(nextAfterSave(holes, 1, false)).toBe(3);
+  });
+
+  it('回看模式一律顺序推进', () => {
+    expect(nextAfterSave(list, 7, true)).toBe(8);
+  });
+
+  it('顺序走到末尾返回 null（触发看完了）', () => {
+    const allDone = list.map((t) => ({ ...t, reviewed: true }));
+    expect(nextAfterSave(allDone, allDone.length - 1, false)).toBeNull();
+    expect(nextAfterSave(allDone, 7, false)).not.toBeNull();
+    expect(nextAfterSave([], 0, false)).toBeNull();
+  });
+
+  it('正常模式绕回开头补漏（保持原行为）', () => {
+    // 末条未处理时不是"到头"，而是绕回找前面漏掉的
+    expect(nextAfterSave(list, list.length - 1, false)).toBe(15);
   });
 });
 

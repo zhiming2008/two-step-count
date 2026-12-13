@@ -5,10 +5,11 @@
  * 所以"上一条 / 下一条"永远是时间上紧邻的两笔，回想上下文才成立。
  * 正常操作只会停在未处理的条目上：保存/跳过/删除后游标自动跳到下一个未处理项。
  *
- * 两种推进语义（勿混）：
- * - 正常模式：advance → findNextUnreviewed，只停在未处理项；
- * - 回看模式（"从头再看一遍"）：advance → nextSequential 顺序浏览，
- *   Enter 保存并看下一条 —— 全部已处理时若复用前者会一按回车就"补完了"。
+ * 推进语义（见 reviewQueue.nextAfterSave）：
+ * - 正常补备注：跳到下一个未处理项（跳过已处理的）；
+ * - 手动倒回去改备注：顺序走下一行 —— 否则回车会跳过中间已处理的条目、
+ *   直接弹回"最新那条"（曾报过的 bug）；
+ * - 回看模式（"从头再看一遍"）：同样顺序走，全部已处理时若复用前者会一按回车就"补完了"。
  *
  * 范围：默认"只看最近导入"（按最新批次的指纹圈定），可切"全部流水"。
  */
@@ -26,8 +27,8 @@ import {
   countUnreviewed,
   filterByFingerprint,
   findFirstUnreviewed,
-  findNextUnreviewed,
   latestBatchFingerprints,
+  nextAfterSave,
   nextSequential,
 } from '../../../core/query/reviewQueue';
 import { CurrentCard } from './CurrentCard';
@@ -93,9 +94,8 @@ export function ReviewPage({
   // 用户手动点了某一条（cursor 有值）就必须照常显示，否则"从头再看一遍"会立刻被判完成。
   const isDone = queue.length === 0 || (cursor === null && (finished || autoIndex === -1));
 
-  /** 推进：正常模式跳到下一个未处理项；回看模式顺序下一条。 */
-  const advance = (from: number) => {
-    const nextIndex = replay ? nextSequential(queue, from) : findNextUnreviewed(queue, from);
+  /** 落定下一个位置；null = 到头了。 */
+  const jumpTo = (nextIndex: number | null) => {
     if (nextIndex === null) {
       setFinished(true);
       setReplay(false);
@@ -105,6 +105,12 @@ export function ReviewPage({
       setCursor(nextIndex);
     }
   };
+
+  /**
+   * 保存后推进：回看模式或正在编辑已处理过的条目时顺序走下一行，
+   * 正常补备注时跳到下一个未处理项（见 nextAfterSave）。
+   */
+  const advance = (from: number) => jumpTo(nextAfterSave(queue, from, replay));
 
   const save = (patch: { note: string; category: CategoryId | null }) => {
     if (!current) return;
@@ -125,8 +131,8 @@ export function ReviewPage({
     if (!current) return;
     if (!window.confirm('删除这条流水？')) return;
     void onDelete([current.id]);
-    // 删除后本条消失、后一项补位，从 index-1 起查找即覆盖该位置
-    advance(index - 1);
+    // 删除后本条消失、后一项补位，顺序推进一格正好落在补位条目上
+    jumpTo(nextSequential(queue, index - 1));
   };
 
   const goPrev = () => {
