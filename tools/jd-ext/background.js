@@ -14,20 +14,31 @@
 
 const JD_RE = /^https?:\/\/([a-z0-9-]+\.)*(jd\.com|jd\.hk|360buy\.com)\//i;
 const ORDER_API_RE = /functionId=pcorder_(center_list|center_search)/;
-const BODY_MAX = 64 * 1024;
+/** 保护上限：避免误解析异常超大响应，但不截断正常订单列表 JSON */
+const BODY_MAX = 20 * 1024 * 1024;
 
 /** 是否正在收割 */
 let running = false;
 /** Map<orderId, 快照> */
 const snapshots = new Map();
 const attached = new Set();
-/** requestId → url（只在收割中登记，用于识别订单接口） */
+/** requestId → url（仅记录目标订单接口，用于识别响应） */
 const requestUrls = new Map();
+
+/** 正确解码 CDP 响应体（base64Encoded 时按 UTF-8 解码，避免中文乱码）。 */
+function decodeBody(body, base64Encoded) {
+  if (!base64Encoded) return body;
+  const bin = atob(body);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+  return new TextDecoder('utf-8').decode(bytes);
+}
 
 /* ---------- 订单提取 ---------- */
 
 /** 从订单列表/搜索响应里提取快照，合并进本地（同 orderId 覆盖）。 */
 function harvestOrders(body) {
+  if (!body || body.length > BODY_MAX) return;
   let j;
   try {
     j = JSON.parse(body);
@@ -59,10 +70,11 @@ function harvestOrders(body) {
 /* ---------- Network 旁观 ---------- */
 
 chrome.debugger.onEvent.addListener((source, method, params) => {
-  if (!running || !source || !source.tabId) return;
+  if (!source || !source.tabId) return;
+  const key = `${source.tabId}:${params.requestId}`;
+
   if (method === 'Network.requestWillBeSent') {
-    const key = `${source.tabId}:${params.requestId}`;
-    if (JD_RE.test(params.request.url)) {
+    if (JD_RE.test(params.request.url) && ORDER_API_RE.test(params.request.url)) {
       if (requestUrls.size > 2000) requestUrls.clear();
       requestUrls.set(key, params.request.url);
     } else {
@@ -71,22 +83,29 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
     return;
   }
   if (method === 'Network.loadingFailed') {
-    requestUrls.delete(`${source.tabId}:${params.requestId}`);
+    requestUrls.delete(key);
     return;
   }
   if (method !== 'Network.loadingFinished') return;
-  const url = requestUrls.get(`${source.tabId}:${params.requestId}`);
+
+  const url = requestUrls.get(key);
+  requestUrls.delete(key);
   if (!url || !ORDER_API_RE.test(url)) return;
-  chrome.debugger
-    .sendCommand({ tabId: source.tabId }, 'Network.getResponseBody', {
-      requestId: params.requestId,
-    })
-    .then((r) => {
+
+  void ready.then(async () => {
+    if (!running) return;
+    try {
+      const r = await chrome.debugger.sendCommand(
+        { tabId: source.tabId },
+        'Network.getResponseBody',
+        { requestId: params.requestId },
+      );
       if (!r || !r.body) return;
-      const body = r.base64Encoded ? atob(r.body) : r.body;
-      harvestOrders(body.slice(0, BODY_MAX));
-    })
-    .catch(() => {});
+      harvestOrders(decodeBody(r.body, r.base64Encoded));
+    } catch {
+      /* 页面切换或连接已断开 —— 忽略 */
+    }
+  });
 });
 
 chrome.debugger.onDetach.addListener((source) => {
@@ -112,7 +131,10 @@ async function syncTabs() {
 }
 
 chrome.tabs.onUpdated.addListener((tabId, info) => {
-  if (running && info.url && JD_RE.test(info.url)) void attach(tabId);
+  if (!info.url || !JD_RE.test(info.url)) return;
+  void ready.then(() => {
+    if (running) void attach(tabId);
+  });
 });
 
 /* ---------- 开关 / 持久化 ---------- */
@@ -154,7 +176,7 @@ async function persist() {
 }
 
 /* service worker 重启后恢复状态（session 优先，空了用 local 备份兜底） */
-(async () => {
+const ready = (async () => {
   const saved = await chrome.storage.session.get(['running', 'snapshots']);
   running = saved.running === true;
   for (const o of saved.snapshots || []) snapshots.set(o.orderId, o);
@@ -169,6 +191,7 @@ async function persist() {
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   (async () => {
+    await ready;
     switch (msg && msg.cmd) {
       case 'status':
         sendResponse({ running, tabs: attached.size, snapCount: snapshots.size });

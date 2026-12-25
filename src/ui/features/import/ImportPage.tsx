@@ -6,16 +6,16 @@
  */
 
 import { useMemo, useRef, useState } from 'react';
-import type { Tx } from '../../../core/types';
+import type { ImportBatch, Tx } from '../../../core/types';
 import { readBillFile } from '../../../core/wechat/readBill';
 import { analyzeBill, buildImport, type BillPreview } from '../../../core/wechat/pipeline';
 import { formatCents } from '../../../core/money';
-import { store } from '../../../storage';
+import type { CommitImportResult } from '../../../hooks/useLedger';
 import { effectiveRules } from '../../../storage/keywordPrefs';
 
 interface Props {
   existingCount: number;
-  onImported: (txs: Tx[], fileName: string) => void;
+  onCommitImport: (txs: Tx[], batch: ImportBatch) => Promise<CommitImportResult>;
   onGoReview: () => void;
 }
 
@@ -28,7 +28,7 @@ function Stat({ label, value, tone = '' }: { label: string; value: string; tone?
   );
 }
 
-export function ImportPage({ existingCount, onImported, onGoReview }: Props) {
+export function ImportPage({ existingCount, onCommitImport, onGoReview }: Props) {
   const [preview, setPreview] = useState<BillPreview | null>(null);
   const [fileName, setFileName] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -70,17 +70,8 @@ export function ImportPage({ existingCount, onImported, onGoReview }: Props) {
     setBusy(true);
     try {
       const { txs, batch } = buildImport(preview.rows, 'wechat', fileName, effectiveRules());
-      const known = await store.knownFingerprints();
-      const fresh = txs.filter((t) => !known.has(t.fingerprint));
-      await store.putMany(fresh);
-      // 批次只记录"实际写入"的指纹 —— 撤销时才不会误删更早批次已存在的重复项
-      await store.addBatch({
-        ...batch,
-        keptRows: fresh.length,
-        fingerprints: fresh.map((t) => t.fingerprint),
-      });
-      onImported(fresh, fileName);
-      setResult({ added: fresh.length, skipped: txs.length - fresh.length });
+      const res = await onCommitImport(txs, batch);
+      setResult(res);
       setPreview(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : '写入失败');
@@ -118,6 +109,7 @@ export function ImportPage({ existingCount, onImported, onGoReview }: Props) {
         className="hidden"
         onChange={(e) => {
           const file = e.target.files?.[0];
+          e.target.value = '';
           if (file) void handleFile(file);
         }}
       />

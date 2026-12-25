@@ -4,7 +4,7 @@
  * 细则（对方、商品、支付方式、单号、原始状态）点开才展示 —— 符合"列表要干净"的要求。
  */
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { CategoryId, Tx } from '../../../core/types';
 import { formatShort, formatFull } from '../../../core/datetime';
 import { AmountText } from '../../components/AmountText';
@@ -34,6 +34,10 @@ export function TxRow({ tx, selectable, selected, onSelect, onPatch, onDelete }:
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState(tx.note);
   const category = getCategory(tx.category);
+
+  useEffect(() => {
+    setNote(tx.note);
+  }, [tx.note]);
 
   const commitNote = () => {
     if (note !== tx.note) void onPatch(tx.id, { note, reviewed: true });
@@ -115,7 +119,11 @@ export function TxRow({ tx, selectable, selected, onSelect, onPatch, onDelete }:
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
                 onBlur={commitNote}
-                onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                    (e.target as HTMLInputElement).blur();
+                  }
+                }}
                 placeholder="写点备注，方便日后回想"
                 className="field"
               />

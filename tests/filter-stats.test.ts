@@ -11,7 +11,13 @@ import {
   yearMonthQuery,
   type YearMonthFilter,
 } from '../src/core/query/filter';
-import { monthlyCategoryMatrix, summarizeByCategory, summarizeByMonth, summarizeTotals } from '../src/core/query/stats';
+import {
+  monthlyCategoryMatrix,
+  summarizeByCategory,
+  summarizeByMonth,
+  summarizeTotals,
+  topCounterparties,
+} from '../src/core/query/stats';
 import { inferInternalFlow, statFlow } from '../src/core/query/flow';
 
 function mkTx(partial: Partial<Tx> & { time: number }): Tx {
@@ -100,11 +106,20 @@ describe('applyQuery 时间筛选回归', () => {
     const visible = applyQuery(TXS, yearMonthQuery({ year: 'all', month: 'all' }));
     expect(visible).toHaveLength(TXS.length);
   });
+
+  it('半开区间边界：次月 1 日 00:00:00 只归属次月，不重复落入上月', () => {
+    const sepStart = mkTx({ time: new Date(2026, 8, 1, 0, 0, 0, 0).getTime() });
+    const aug = applyQuery([sepStart], yearMonthQuery({ year: 2026, month: 8 }));
+    const sep = applyQuery([sepStart], yearMonthQuery({ year: 2026, month: 9 }));
+    expect(aug).toHaveLength(0);
+    expect(sep).toHaveLength(1);
+  });
 });
 
 describe('availableYears', () => {
-  it('返回出现过的年份（倒序）', () => {
-    expect(availableYears(TXS)).toEqual([2026, 2025]);
+  it('返回出现过的年份（倒序），忽略 dropped 条目', () => {
+    const dropped1970 = mkTx({ time: 0, dropped: true });
+    expect(availableYears([...TXS, dropped1970])).toEqual([2026, 2025]);
   });
 });
 
@@ -133,6 +148,8 @@ describe('内部互转的统计口径', () => {
   it('零钱通 <-> 零钱 内部倒手不计，避免重复', () => {
     expect(inferInternalFlow('零钱通转出-到零钱')).toBeNull();
     expect(inferInternalFlow('零钱转出-到零钱通')).toBeNull();
+    expect(inferInternalFlow('转入零钱通-来自零钱')).toBeNull();
+    expect(inferInternalFlow('转入零钱-来自零钱通')).toBeNull();
   });
 
   it('普通流水沿用收支方向，无关类型不猜方向', () => {
@@ -178,7 +195,7 @@ describe('内部互转的统计口径', () => {
     expect(totals.net).toBe(2900);
   });
 
-  it('分类占比不纳入内部互转（只看真实消费）', () => {
+  it('分类占比与 Top 对方不纳入内部互转（含 direction=out 的内部流水）', () => {
     const withdraw = mkTx({
       time: T2026_08,
       direction: 'neutral',
@@ -187,9 +204,19 @@ describe('内部互转的统计口径', () => {
       effectiveAmount: 2000,
       category: 'transfer',
     });
+    const creditRepay = mkTx({
+      time: T2026_08 + 1,
+      direction: 'out',
+      internal: true,
+      txType: '信用卡还款',
+      counterparty: '招商银行信用卡',
+      effectiveAmount: 5000,
+      category: 'transfer',
+    });
 
-    expect(summarizeByCategory([withdraw], 'out')).toHaveLength(0);
-    const rows = monthlyCategoryMatrix([withdraw, TXS[0]]);
+    expect(summarizeByCategory([withdraw, creditRepay], 'out')).toHaveLength(0);
+    expect(topCounterparties([withdraw, creditRepay])).toHaveLength(0);
+    const rows = monthlyCategoryMatrix([withdraw, creditRepay, TXS[0]]);
     expect(rows[0].total).toBe(100);
   });
 });

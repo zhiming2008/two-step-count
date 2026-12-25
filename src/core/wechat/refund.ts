@@ -18,8 +18,8 @@ import type { Direction, RawBillRow, RefundFlag } from '../types';
 import { parseRefundAmount, toCents } from '../money';
 import { INTERNAL_TYPE_PATTERN, REFUND_TYPE_PATTERN } from './schema';
 
-/** 全额退款 / 撤销 / 冲正：这笔支出等于没发生。 */
-const FULL_REFUND_PATTERN = /已全额退款|全额退款|已撤销|已冲正|已关闭/;
+/** 全额退款 / 退还 / 撤销 / 冲正：这笔支出等于没发生。 */
+const FULL_REFUND_PATTERN = /已全额退款|全额退款|已退还|已撤销|已冲正|已关闭/;
 /** 部分退款：状态中会带金额。 */
 const PARTIAL_REFUND_PATTERN = /已退款/;
 

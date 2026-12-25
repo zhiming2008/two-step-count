@@ -32,7 +32,7 @@ export function summarizeByCategory(
 
   for (const tx of txs) {
     if (tx.direction !== direction) continue;
-    if (tx.dropped) continue;
+    if (tx.dropped || tx.internal) continue;
     const id = tx.category ?? 'other';
     const bucket = buckets.get(id) ?? { amount: 0, count: 0 };
     bucket.amount += tx.effectiveAmount;
@@ -57,7 +57,7 @@ export function summarizeByCategory(
 export function topCounterparties(txs: Tx[], limit = 5): Array<{ name: string; amount: Cents }> {
   const buckets = new Map<string, number>();
   for (const tx of txs) {
-    if (tx.direction !== 'out' || tx.dropped) continue;
+    if (tx.direction !== 'out' || tx.dropped || tx.internal) continue;
     const name = tx.counterparty || tx.product || '未知';
     buckets.set(name, (buckets.get(name) ?? 0) + tx.effectiveAmount);
   }
@@ -121,7 +121,7 @@ export interface MonthCategoryRow {
 export function monthlyCategoryMatrix(txs: Tx[]): MonthCategoryRow[] {
   const buckets = new Map<string, Map<CategoryId, number>>();
   for (const tx of txs) {
-    if (tx.dropped || tx.direction !== 'out') continue;
+    if (tx.dropped || tx.internal || tx.direction !== 'out') continue;
     const d = new Date(tx.time);
     const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
     const id = tx.category ?? 'other';

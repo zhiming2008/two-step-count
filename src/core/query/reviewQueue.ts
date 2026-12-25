@@ -62,7 +62,33 @@ export function nextAfterSave(list: Tx[], fromIndex: number, replay: boolean): n
 }
 
 /**
- * 从 fromIndex 之后找下一个未处理条目的下标（环形：走到末尾再从头）。
+ * 删除 deletedIndex 处的条目后，游标应落到删除后新数组的哪个下标。
+ * - 回看模式或删的是已处理条目 → 留在原位（下一条补位），若删的是末条则结束；
+ * - 正常补备注模式 → 从补位条目起找下一个未处理项（环形），全已处理则结束。
+ */
+export function nextAfterDelete(
+  list: Tx[],
+  deletedIndex: number,
+  replay: boolean,
+): number | null {
+  const remaining = [...list.slice(0, deletedIndex), ...list.slice(deletedIndex + 1)];
+  if (remaining.length === 0) return null;
+
+  if (replay || list[deletedIndex]?.reviewed === true) {
+    return deletedIndex < remaining.length ? deletedIndex : null;
+  }
+
+  for (let i = deletedIndex; i < remaining.length; i += 1) {
+    if (!remaining[i].reviewed) return i;
+  }
+  for (let i = 0; i < Math.min(deletedIndex, remaining.length); i += 1) {
+    if (!remaining[i].reviewed) return i;
+  }
+  return null;
+}
+
+/**
+ * 从 fromIndex 之后找下一个未处理条目的下标（环形：走到末尾再从头，不含 fromIndex 自身）。
  * 找不到（全部已处理）返回 null。
  */
 export function findNextUnreviewed(list: Tx[], fromIndex: number): number | null {
@@ -71,7 +97,7 @@ export function findNextUnreviewed(list: Tx[], fromIndex: number): number | null
   for (let i = fromIndex + 1; i < list.length; i += 1) {
     if (!list[i].reviewed) return i;
   }
-  for (let i = 0; i < Math.min(fromIndex + 1, list.length); i += 1) {
+  for (let i = 0; i < Math.min(fromIndex, list.length); i += 1) {
     if (!list[i].reviewed) return i;
   }
   return null;

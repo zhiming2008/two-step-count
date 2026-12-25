@@ -59,7 +59,7 @@ export function parseCsv(text: string): string[][] {
       continue;
     }
 
-    if (ch === '"') {
+    if (ch === '"' && field === '') {
       inQuotes = true;
     } else if (ch === ',') {
       pushField();

@@ -9,6 +9,7 @@ import {
   findFirstUnreviewed,
   findNextUnreviewed,
   latestBatchFingerprints,
+  nextAfterDelete,
   nextAfterSave,
   nextSequential,
 } from '../src/core/query/reviewQueue';
@@ -76,8 +77,33 @@ describe('游标推进', () => {
     expect(findNextUnreviewed(allDone, 2)).toBeNull();
   });
 
+  it('只剩当前条未处理时返回 null（不卡死在自身）', () => {
+    const onlyCurrent = [tx('1', 100, true), tx('2', 200, false), tx('3', 300, true)];
+    expect(findNextUnreviewed(onlyCurrent, 1)).toBeNull();
+    expect(nextAfterSave(onlyCurrent, 1, false)).toBeNull();
+  });
+
   it('空队列不炸', () => {
     expect(findNextUnreviewed([], 0)).toBeNull();
+  });
+});
+
+describe('删除后推进（nextAfterDelete）', () => {
+  it('普通模式删掉最后一条未处理项时返回 null', () => {
+    const list = [tx('1', 100, true), tx('2', 200, false), tx('3', 300, true)];
+    expect(nextAfterDelete(list, 1, false)).toBeNull();
+  });
+
+  it('普通模式删掉未处理项后跳到下一个未处理项（可绕回）', () => {
+    const list = [tx('1', 100, false), tx('2', 200, true), tx('3', 300, false)];
+    expect(nextAfterDelete(list, 2, false)).toBe(0);
+    expect(nextAfterDelete(list, 0, false)).toBe(1); // 原 index 2 左移到 1
+  });
+
+  it('回看模式删掉最后一条返回 null，删中间项停在补位条目', () => {
+    const list = [tx('1', 100, true), tx('2', 200, true), tx('3', 300, true)];
+    expect(nextAfterDelete(list, 2, true)).toBeNull();
+    expect(nextAfterDelete(list, 1, true)).toBe(1);
   });
 });
 

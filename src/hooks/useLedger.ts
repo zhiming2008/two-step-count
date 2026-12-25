@@ -4,9 +4,14 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { ImportBatch, Tx } from '../core/types';
+import { CATEGORY_MIGRATION, type ImportBatch, type Tx } from '../core/types';
 import { snapshotIndex, type JdOrderSnapshot } from '../core/enrich/snapshot';
 import { store } from '../storage';
+
+export interface CommitImportResult {
+  added: number;
+  skipped: number;
+}
 
 export interface LedgerState {
   txs: Tx[];
@@ -18,6 +23,8 @@ export interface LedgerState {
   updateTx: (id: string, patch: Partial<Tx>) => Promise<void>;
   removeTx: (ids: string[]) => Promise<void>;
   addTxs: (txs: Tx[]) => Promise<void>;
+  /** 导入账单：库级 + 文件内双重指纹去重，单次写入并记录批次 */
+  commitImport: (txs: Tx[], batch: ImportBatch) => Promise<CommitImportResult>;
   clearAll: () => Promise<void>;
   reloadBatches: () => Promise<void>;
   removeBatch: (id: string) => Promise<number>;
@@ -43,17 +50,19 @@ export function useLedger(): LedgerState {
     setBatches(await store.listBatches());
   }, []);
 
-  const reloadSnapshots = useCallback(async () => {
-    setSnapIdx(snapshotIndex(await store.listSnapshots()));
-  }, []);
-
   useEffect(() => {
     void store.init().then(async () => {
-      await reload();
-      await reloadBatches();
-      await reloadSnapshots();
+      const [all, batchList, snapList] = await Promise.all([
+        store.list({ includeDropped: true }),
+        store.listBatches(),
+        store.listSnapshots(),
+      ]);
+      setTxs(all);
+      setBatches(batchList);
+      setSnapIdx(snapshotIndex(snapList));
+      setLoading(false);
     });
-  }, [reload, reloadBatches, reloadSnapshots]);
+  }, []);
 
   const updateTx = useCallback(async (id: string, patch: Partial<Tx>) => {
     await store.update(id, patch);
@@ -71,6 +80,43 @@ export function useLedger(): LedgerState {
     setTxs((prev) => [...prev, ...list]);
   }, []);
 
+  const commitImport = useCallback(
+    async (list: Tx[], batch: ImportBatch): Promise<CommitImportResult> => {
+      const seen = await store.knownFingerprints();
+      const fresh: Tx[] = [];
+      for (const tx of list) {
+        if (seen.has(tx.fingerprint)) continue;
+        seen.add(tx.fingerprint);
+        fresh.push(tx);
+      }
+
+      const keptTotal = list.filter((t) => !t.dropped).length;
+      const keptFresh = fresh.filter((t) => !t.dropped);
+      const droppedFresh = fresh.length - keptFresh.length;
+
+      if (fresh.length > 0) {
+        await store.putMany(fresh);
+        // 批次只记录"实际写入"的指纹 —— 撤销时不会误删更早批次已存在的重复项
+        await store.addBatch({
+          ...batch,
+          keptRows: keptFresh.length,
+          droppedRows: droppedFresh,
+          fingerprints: fresh.map((t) => t.fingerprint),
+        });
+        const [all, batchList] = await Promise.all([
+          store.list({ includeDropped: true }),
+          store.listBatches(),
+        ]);
+        setTxs(all);
+        setBatches(batchList);
+      }
+
+      const skipped = keptTotal > 0 ? keptTotal - keptFresh.length : list.length - fresh.length;
+      return { added: keptFresh.length, skipped };
+    },
+    [],
+  );
+
   const clearAll = useCallback(async () => {
     await store.clearAll();
     setTxs([]);
@@ -79,32 +125,35 @@ export function useLedger(): LedgerState {
 
   /**
    * 撤销一次导入：store 会按批次指纹删除对应流水，这里同步内存态。
-   * @returns 删除的流水条数（旧批次无指纹则 0）
+   * @returns 实际删除的有效流水条数
    */
-  const removeBatch = useCallback(
-    async (id: string): Promise<number> => {
-      const removed = await store.removeBatch(id);
-      setBatches((prev) => prev.filter((b) => b.id !== id));
-      if (removed > 0) {
-        const all = await store.list({ includeDropped: true });
-        setTxs(all);
-      }
-      return removed;
-    },
-    [],
-  );
+  const removeBatch = useCallback(async (id: string): Promise<number> => {
+    const removed = await store.removeBatch(id);
+    const [all, batchList] = await Promise.all([
+      store.list({ includeDropped: true }),
+      store.listBatches(),
+    ]);
+    setTxs(all);
+    setBatches(batchList);
+    return removed;
+  }, []);
 
   /**
-   * 从备份恢复：先清空再整体写入。
-   * 不做增量合并 —— 备份是某时刻的快照，恢复即"回到那一刻"。
+   * 从备份恢复：在事务内先清空再整体写入，失败时自动回滚保留原数据。
    */
   const restoreBackup = useCallback(
     async (newTxs: Tx[], newBatches: ImportBatch[]) => {
-      await store.clearAll();
-      await store.putMany(newTxs);
-      for (const b of newBatches) await store.addBatch(b);
-      setTxs(newTxs);
-      setBatches(newBatches);
+      const migrated = newTxs.map((tx) => {
+        const next = tx.category ? CATEGORY_MIGRATION[tx.category] : undefined;
+        return next ? { ...tx, category: next } : tx;
+      });
+      await store.replaceAll(migrated, newBatches);
+      const [all, batchList] = await Promise.all([
+        store.list({ includeDropped: true }),
+        store.listBatches(),
+      ]);
+      setTxs(all);
+      setBatches(batchList);
     },
     [],
   );
@@ -131,6 +180,7 @@ export function useLedger(): LedgerState {
       updateTx,
       removeTx,
       addTxs,
+      commitImport,
       clearAll,
       removeBatch,
       restoreBackup,
@@ -147,6 +197,7 @@ export function useLedger(): LedgerState {
       updateTx,
       removeTx,
       addTxs,
+      commitImport,
       clearAll,
       removeBatch,
       restoreBackup,

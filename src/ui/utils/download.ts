@@ -26,18 +26,25 @@ export function downloadBlob(filename: string, blob: Blob): void {
 /** 读取用户选中的文件为文本（导入备份用）。 */
 export function pickTextFile(accept: string): Promise<string | null> {
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (val: string | null) => {
+      if (settled) return;
+      settled = true;
+      resolve(val);
+    };
+
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = accept;
-    input.onchange = () => {
+    input.addEventListener('change', () => {
       const file = input.files?.[0];
-      if (!file) return resolve(null);
+      if (!file) return finish(null);
       const reader = new FileReader();
-      reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null);
-      reader.onerror = () => resolve(null);
+      reader.onload = () => finish(typeof reader.result === 'string' ? reader.result : null);
+      reader.onerror = () => finish(null);
       reader.readAsText(file);
-    };
-    // 用户取消时 onchange 不会触发，这里给一个兜底（无法区分取消与未选，统一返回 null）
+    });
+    input.addEventListener('cancel', () => finish(null));
     input.click();
   });
 }

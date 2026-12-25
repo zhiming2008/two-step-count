@@ -11,6 +11,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CategoryId, Tx } from '../../../core/types';
 import { formatFull } from '../../../core/datetime';
+import { formatCents } from '../../../core/money';
 import { AmountText } from '../../components/AmountText';
 import { CategoryPicker } from '../../components/CategoryPicker';
 
@@ -39,10 +40,17 @@ export function CurrentCard({ tx, suggestion, onSave, onDelete, onPrev, hasPrev 
   const [note, setNote] = useState(tx.note || suggestion || '');
   const [category, setCategory] = useState<CategoryId | null>(tx.category);
   const inputRef = useRef<HTMLInputElement>(null);
+  const touchedRef = useRef(false);
 
   useEffect(() => {
     inputRef.current?.focus();
   }, []);
+
+  useEffect(() => {
+    if (!touchedRef.current && !tx.note && !note && suggestion) {
+      setNote(suggestion);
+    }
+  }, [suggestion, tx.note, note]);
 
   return (
     <div className="card p-5">
@@ -58,7 +66,7 @@ export function CurrentCard({ tx, suggestion, onSave, onDelete, onPrev, hasPrev 
         <div className="flex flex-col items-end gap-1">
           {tx.refundFlag === 'partial' && (
             <span className="rounded bg-amber-50 px-2 py-0.5 text-[11px] text-amber-700">
-              部分退款，实付已按 {tx.effectiveAmount / 100} 元计入
+              部分退款，实付已按 {formatCents(tx.effectiveAmount)} 元计入
             </span>
           )}
           {tx.internal && (
@@ -93,7 +101,10 @@ export function CurrentCard({ tx, suggestion, onSave, onDelete, onPrev, hasPrev 
             </span>
             <button
               type="button"
-              onClick={() => setNote(suggestion)}
+              onClick={() => {
+                touchedRef.current = true;
+                setNote(suggestion);
+              }}
               className="shrink-0 rounded bg-violet-600 px-1.5 py-0.5 text-white"
             >
               填入
@@ -103,9 +114,12 @@ export function CurrentCard({ tx, suggestion, onSave, onDelete, onPrev, hasPrev 
         <input
           ref={inputRef}
           value={note}
-          onChange={(e) => setNote(e.target.value)}
+          onChange={(e) => {
+            touchedRef.current = true;
+            setNote(e.target.value);
+          }}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') onSave({ note, category });
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing) onSave({ note, category });
           }}
           placeholder="这笔钱花在哪了？写一句，日后才想得起来"
           className="field"

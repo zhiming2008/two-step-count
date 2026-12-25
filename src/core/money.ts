@@ -49,11 +49,13 @@ export function formatMoney(cents: Cents): string {
 
 /**
  * 从微信状态文本中解出部分退款金额。
- * 支持："已退款¥60.00"、"已退款(¥60.00)"、"已退款60.00元"
+ * 支持："已退款¥60.00"、"已退款(¥1,200.50)"、"已退款60.00元"、"已退款2笔，共¥60.00"
  * 返回分；非部分退款返回 0。
  */
 export function parseRefundAmount(status: string): Cents {
-  const m = status.match(/已退款.*?([\d]+(?:\.\d{1,2})?)/);
-  if (!m) return 0;
-  return toCents(m[1]);
+  const withCurrency = status.match(/已退款[^¥￥]*[¥￥]\s*([\d,]+(?:\.\d{1,2})?)/);
+  if (withCurrency) return toCents(withCurrency[1]);
+  const plain = status.match(/已退款[\s(（]*([\d,]+(?:\.\d{1,2})?)/);
+  if (!plain) return 0;
+  return toCents(plain[1]);
 }

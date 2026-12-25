@@ -21,25 +21,34 @@ const NAMED_ENTITIES: Record<string, string> = {
   apos: "'",
 };
 
-/** 反转义 XML 实体，含 &#123; 数字引用。 */
+/** 反转义 XML 实体，含十进制 &#123; 与十六进制 &#x1F600; 数字引用。 */
 export function decodeEntities(text: string): string {
-  return text.replace(/&(amp|lt|gt|quot|apos|#\d+);/g, (_m, name: string) => {
+  return text.replace(/&(amp|lt|gt|quot|apos|#[xX][0-9a-fA-F]+|#\d+);/g, (_m, name: string) => {
+    if (name.startsWith('#x') || name.startsWith('#X')) {
+      const code = Number.parseInt(name.slice(2), 16);
+      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : '';
+    }
     if (name.startsWith('#')) {
       const code = Number(name.slice(1));
-      return Number.isFinite(code) ? String.fromCodePoint(code) : '';
+      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : '';
     }
     return NAMED_ENTITIES[name] ?? '';
   });
 }
 
-/** 取出一段 xml 中所有 <t> 的文本并拼接（富文本 <si><r><t> 需要拼接）。 */
+/** 取出一段 xml 中所有 <t> 的文本并拼接（富文本 <si><r><t> 需要拼接；排除注音 <rPh> 与自闭合 <t/>）。 */
 function extractText(block: string): string {
+  const cleaned = block.replace(/<rPh\b[^>]*>[\s\S]*?<\/rPh>/g, '');
   let out = '';
-  const re = /<t[^>]*>([\s\S]*?)<\/t>/g;
-  let m = re.exec(block);
+  const re = /<t\b[^>]*?(?:\/>|>([\s\S]*?)<\/t>)/g;
+  let m = re.exec(cleaned);
   while (m) {
-    out += decodeEntities(m[1]);
-    m = re.exec(block);
+    if (m[1] !== undefined) out += decodeEntities(m[1]);
+    m = re.exec(cleaned);
   }
   return out;
 }

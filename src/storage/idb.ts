@@ -71,6 +71,15 @@ class IdbLedgerStore implements LedgerStore {
     await this.db.batches.clear();
   }
 
+  async replaceAll(txs: Tx[], batches: ImportBatch[]): Promise<void> {
+    await this.db.transaction('rw', this.db.txs, this.db.batches, async () => {
+      await this.db.txs.clear();
+      await this.db.batches.clear();
+      if (txs.length > 0) await this.db.txs.bulkPut(txs);
+      if (batches.length > 0) await this.db.batches.bulkPut(batches);
+    });
+  }
+
   async knownFingerprints(): Promise<Set<string>> {
     const keys = await this.db.txs.orderBy('fingerprint').keys();
     return new Set(keys.map(String));
@@ -87,18 +96,23 @@ class IdbLedgerStore implements LedgerStore {
   /**
    * 撤销一次导入：先按批次指纹删除流水，再删批次记录。
    * 旧版本批次没有 fingerprints 字段，只能删批次记录、不动流水。
-   * @returns 删除的流水条数
+   * @returns 实际删除的有效流水条数（不含已自动剔除的退款行）
    */
   async removeBatch(id: string): Promise<number> {
     const batch = await this.db.batches.get(id);
     if (!batch) return 0;
     const fps = batch.fingerprints;
-    if (fps && fps.length > 0) {
-      // fingerprint 全局唯一（导入去重保证），可按指纹精确删除
-      await this.db.txs.where('fingerprint').anyOf(fps).delete();
-    }
-    await this.db.batches.delete(id);
-    return fps?.length ?? 0;
+    let removedKept = 0;
+    await this.db.transaction('rw', this.db.txs, this.db.batches, async () => {
+      if (fps && fps.length > 0) {
+        const matched = await this.db.txs.where('fingerprint').anyOf(fps).toArray();
+        removedKept = matched.filter((t) => !t.dropped).length;
+        // fingerprint 全局唯一（导入去重保证），按指纹精确删除（含同批次 dropped 行）
+        await this.db.txs.where('fingerprint').anyOf(fps).delete();
+      }
+      await this.db.batches.delete(id);
+    });
+    return removedKept;
   }
 
   async listSnapshots(): Promise<JdOrderSnapshot[]> {

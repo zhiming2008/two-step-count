@@ -28,8 +28,8 @@ import {
   filterByFingerprint,
   findFirstUnreviewed,
   latestBatchFingerprints,
+  nextAfterDelete,
   nextAfterSave,
-  nextSequential,
 } from '../../../core/query/reviewQueue';
 import { CurrentCard } from './CurrentCard';
 import { NeighborCard } from './NeighborCard';
@@ -40,8 +40,8 @@ interface Props {
   batches: ImportBatch[];
   /** 京东订单快照索引（orderId → 快照），可为空 Map */
   snapshots: Map<string, JdOrderSnapshot>;
-  onPatch: (id: string, patch: Partial<Tx>) => void;
-  onDelete: (ids: string[]) => void;
+  onPatch: (id: string, patch: Partial<Tx>) => Promise<void> | void;
+  onDelete: (ids: string[]) => Promise<void> | void;
   onGoLedger: () => void;
 }
 
@@ -59,6 +59,8 @@ export function ReviewPage({
   /** null = 自动停在第一个未处理项；数字 = 用户手动移动过游标 */
   const [cursor, setCursor] = useState<number | null>(null);
   const [finished, setFinished] = useState(false);
+  /** 结束方式：sequential = 顺序看到头了；all_done = 未处理项全部补完 */
+  const [endedBySequence, setEndedBySequence] = useState(false);
   /** 回看模式：全部流水已处理完后的顺序浏览，Enter 保存并看下一条 */
   const [replay, setReplay] = useState(false);
   const [scope, setScope] = useState<Scope>(null);
@@ -73,7 +75,9 @@ export function ReviewPage({
         ? filterByFingerprint(txs, latestFps)
         : txs;
     return buildReviewQueue(scoped);
-  }, [txs, batches, effectiveScope, latestFps]);
+  }, [txs, effectiveScope, latestFps]);
+
+  const totalKeptCount = useMemo(() => buildReviewQueue(txs).length, [txs]);
 
   const pendingCount = useMemo(() => countUnreviewed(queue), [queue]);
   const doneCount = queue.length - pendingCount;
@@ -94,14 +98,16 @@ export function ReviewPage({
   // 用户手动点了某一条（cursor 有值）就必须照常显示，否则"从头再看一遍"会立刻被判完成。
   const isDone = queue.length === 0 || (cursor === null && (finished || autoIndex === -1));
 
-  /** 落定下一个位置；null = 到头了。 */
-  const jumpTo = (nextIndex: number | null) => {
+  /** 落定下一个位置；null = 到头了或全部处理完了。 */
+  const jumpTo = (nextIndex: number | null, bySequence = false) => {
     if (nextIndex === null) {
       setFinished(true);
+      setEndedBySequence(bySequence);
       setReplay(false);
       setCursor(null);
     } else {
       setFinished(false);
+      setEndedBySequence(false);
       setCursor(nextIndex);
     }
   };
@@ -110,12 +116,12 @@ export function ReviewPage({
    * 保存后推进：回看模式或正在编辑已处理过的条目时顺序走下一行，
    * 正常补备注时跳到下一个未处理项（见 nextAfterSave）。
    */
-  const advance = (from: number) => jumpTo(nextAfterSave(queue, from, replay));
-
   const save = (patch: { note: string; category: CategoryId | null }) => {
     if (!current) return;
+    const bySequence = replay || current.reviewed === true;
+    const nextIdx = nextAfterSave(queue, index, replay);
     void onPatch(current.id, { ...patch, reviewed: true });
-    advance(index);
+    jumpTo(nextIdx, bySequence);
   };
 
   /** 当前流水按京东快照推出的商品名建议（无匹配为 null） */
@@ -127,22 +133,25 @@ export function ReviewPage({
     return hits.length > 0 ? snapshotToNoteText(hits) : null;
   }, [current, snapshots]);
 
-  const remove = () => {
+  const remove = async () => {
     if (!current) return;
     if (!window.confirm('删除这条流水？')) return;
-    void onDelete([current.id]);
-    // 删除后本条消失、后一项补位，顺序推进一格正好落在补位条目上
-    jumpTo(nextSequential(queue, index - 1));
+    const bySequence = replay || current.reviewed === true;
+    const nextIdx = nextAfterDelete(queue, index, replay);
+    await onDelete([current.id]);
+    jumpTo(nextIdx, bySequence);
   };
 
   const goPrev = () => {
     if (index <= 0) return;
     setFinished(false);
+    setEndedBySequence(false);
     setCursor(index - 1);
   };
 
   const startReplay = () => {
     setFinished(false);
+    setEndedBySequence(false);
     setReplay(true);
     setCursor(0);
   };
@@ -152,28 +161,43 @@ export function ReviewPage({
     setScope(s);
     setCursor(null);
     setFinished(false);
+    setEndedBySequence(false);
     setReplay(false);
   };
 
   if (!current || isDone) {
     const empty = queue.length === 0;
+    const canSwitchAll = effectiveScope === 'latest' && totalKeptCount > queue.length;
     return (
       <div className="flex h-full flex-col items-center justify-center gap-4 p-10 text-center">
         <div className="text-lg font-medium">
-          {empty ? '还没有流水' : finished && !replay ? '看到头了' : '全部处理完了'}
+          {empty
+            ? effectiveScope === 'latest' && canSwitchAll
+              ? '最近导入范围内没有流水了'
+              : '还没有流水'
+            : finished && endedBySequence
+              ? '看到头了'
+              : '全部处理完了'}
         </div>
         <div className="text-sm text-slate-500">
           {empty
-            ? '先去导入账单'
+            ? canSwitchAll
+              ? `全部账本里还有 ${totalKeptCount} 条流水`
+              : '先去导入账单'
             : `${effectiveScope === 'latest' ? '最近导入范围内' : ''}共 ${queue.length} 条流水，已补备注 ${doneCount} 条`}
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap justify-center gap-2">
           <button type="button" onClick={onGoLedger} className="btn-primary">
             查看流水
           </button>
           {queue.length > 0 && (
             <button type="button" onClick={startReplay} className="btn-ghost">
               从头再看一遍
+            </button>
+          )}
+          {canSwitchAll && (
+            <button type="button" onClick={() => changeScope('all')} className="btn-ghost">
+              切换到全部流水
             </button>
           )}
         </div>
@@ -238,7 +262,7 @@ export function ReviewPage({
             tx={current}
             suggestion={suggestion}
             onSave={save}
-            onDelete={remove}
+            onDelete={() => void remove()}
             onPrev={goPrev}
             hasPrev={index > 0}
           />

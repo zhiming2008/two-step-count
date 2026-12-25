@@ -11,7 +11,7 @@ import type { ImportBatch, Tx } from '../core/types';
 import type { JdOrderSnapshot } from '../core/enrich/snapshot';
 
 export interface TxQuery {
-  /** 时间区间（毫秒，含边界） */
+  /** 时间区间（毫秒，半开区间 [from, to)） */
   from?: number;
   to?: number;
   /** 只看某几个月份（1~12），跨年份生效 —— 配合「全部年份 + 某月」 */
@@ -38,6 +38,8 @@ export interface LedgerStore {
   update(id: string, patch: Partial<Tx>): Promise<void>;
   remove(ids: string[]): Promise<void>;
   clearAll(): Promise<void>;
+  /** 原子替换全部流水与批次（用于从备份恢复，失败时自动回滚） */
+  replaceAll(txs: Tx[], batches: ImportBatch[]): Promise<void>;
 
   /** 已存在的指纹集合，用于导入去重 */
   knownFingerprints(): Promise<Set<string>>;

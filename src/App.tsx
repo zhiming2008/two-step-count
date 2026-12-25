@@ -1,6 +1,6 @@
 /** 应用外壳：五个页签 —— 导入 / 补备注 / 流水 / 统计 / 设置。 */
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useLedger } from './hooks/useLedger';
 import { ImportPage } from './ui/features/import/ImportPage';
 import { ReviewPage } from './ui/features/review/ReviewPage';
@@ -21,6 +21,7 @@ const TABS: Array<{ id: Tab; label: string }> = [
 export default function App() {
   const [tab, setTab] = useState<Tab>('import');
   const ledger = useLedger();
+  const keptCount = useMemo(() => ledger.txs.filter((t) => !t.dropped).length, [ledger.txs]);
 
   return (
     <div className="flex h-full flex-col">
@@ -43,7 +44,7 @@ export default function App() {
           ))}
         </nav>
         <div className="ml-auto text-xs text-slate-400">
-          {ledger.loading ? '加载中…' : `${ledger.txs.length} 条流水`}
+          {ledger.loading ? '加载中…' : `${keptCount} 条流水`}
         </div>
       </header>
 
@@ -51,11 +52,8 @@ export default function App() {
         {tab === 'import' && (
           <div className="h-full overflow-y-auto">
             <ImportPage
-              existingCount={ledger.txs.length}
-              onImported={(txs) => {
-                void ledger.addTxs(txs);
-                void ledger.reloadBatches();
-              }}
+              existingCount={keptCount}
+              onCommitImport={ledger.commitImport}
               onGoReview={() => setTab('review')}
             />
           </div>

@@ -72,11 +72,22 @@ export function toRawBillRow(row: string[]): RawBillRow {
   };
 }
 
-/** 交易时间字符串 -> 毫秒时间戳。格式 "2026-08-31 11:58:01"。 */
+const BILL_TIME_RE =
+  /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T\s]+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?/;
+
+/** 交易时间字符串 -> 本地毫秒时间戳。支持 "2026-08-31 11:58:01"、"2026/8/5 9:05:01" 等。 */
 export function parseBillTime(text: string): number {
-  const normalized = text.trim().replace(/\//g, '-');
-  const ts = Date.parse(normalized.replace(' ', 'T'));
+  const m = text.trim().match(BILL_TIME_RE);
+  if (!m) return 0;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const hour = m[4] ? Number(m[4]) : 0;
+  const minute = m[5] ? Number(m[5]) : 0;
+  const second = m[6] ? Number(m[6]) : 0;
+  const d = new Date(year, month - 1, day, hour, minute, second, 0);
+  const ts = d.getTime();
   if (Number.isNaN(ts)) return 0;
-  // 账单时间为 UTC+8，无时区标记；按本地时区解析时若偏差过大则补 8 小时。
+  if (d.getFullYear() !== year || d.getMonth() !== month - 1 || d.getDate() !== day) return 0;
   return ts;
 }

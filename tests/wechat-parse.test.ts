@@ -10,11 +10,12 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-import { readXlsx } from '../src/core/wechat/readXlsx';
-import { findHeaderRow } from '../src/core/wechat/schema';
+import { decodeEntities, parseSharedStrings, readXlsx } from '../src/core/wechat/readXlsx';
+import { parseCsv } from '../src/core/wechat/readCsv';
+import { findHeaderRow, parseBillTime } from '../src/core/wechat/schema';
 import { analyzeBill, parseBillTable } from '../src/core/wechat/pipeline';
 import { judgeRow } from '../src/core/wechat/refund';
-import { toCents } from '../src/core/money';
+import { parseRefundAmount, toCents } from '../src/core/money';
 import type { RawBillRow } from '../src/core/types';
 
 const samplePath = fileURLToPath(new URL('./fixtures/wechat-sample.xlsx', import.meta.url));
@@ -125,5 +126,40 @@ describe('退款判定规则', () => {
     expect(v.direction).toBe('neutral');
     expect(v.internal).toBe(true);
     expect(v.dropped).toBe(false);
+  });
+
+  it('红包/转账退还（对方已退还）整笔剔除', () => {
+    const v = judgeRow(raw({ txType: '微信红包', inOut: '支出', amount: '20', status: '对方已退还' }));
+    expect(v.dropped).toBe(true);
+    expect(v.effectiveAmount).toBe(0);
+  });
+
+  it('部分退款支持千分位逗号与多笔提示', () => {
+    expect(parseRefundAmount('已退款(¥1,200.50)')).toBe(120050);
+    expect(parseRefundAmount('已退款2笔，共¥60.00')).toBe(6000);
+  });
+});
+
+describe('解析器边界回归', () => {
+  it('parseBillTime 支持单数字月日与斜杠分隔', () => {
+    const ts = parseBillTime('2026/8/5 9:05:01');
+    expect(ts).toBe(new Date(2026, 7, 5, 9, 5, 1, 0).getTime());
+    expect(parseBillTime('2026-08-05')).toBe(new Date(2026, 7, 5, 0, 0, 0, 0).getTime());
+  });
+
+  it('xlsx 反转义支持十六进制实体，且富文本能正确跳过自闭合 <t/> 与 <rPh>', () => {
+    expect(decodeEntities('&#x1F600; &amp; &#65;')).toBe('😀 & A');
+    const pool = parseSharedStrings(
+      '<sst><si><r><t/></r><r><t>商品</t></r><rPh><t>注音</t></rPh></si></sst>',
+    );
+    expect(pool).toEqual(['商品']);
+  });
+
+  it('csv 非引号字段内部包含双引号不吞后续列', () => {
+    const rows = parseCsv('2026-08-01 12:00:00,商户消费,商店,MacBook 14" 保护壳,支出,¥99.00\n2026-08-02 12:00:00,商户消费,商店,数据线,支出,¥19.00');
+    expect(rows).toHaveLength(2);
+    expect(rows[0][3]).toBe('MacBook 14" 保护壳');
+    expect(rows[0][5]).toBe('¥99.00');
+    expect(rows[1][3]).toBe('数据线');
   });
 });

@@ -3,7 +3,7 @@
  * 危险操作全部带二次确认；清空还会要求输入"清空"二字。
  */
 
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ImportBatch, Tx } from '../../../core/types';
 import { formatFull, formatDate } from '../../../core/datetime';
 import {
@@ -52,13 +52,25 @@ export function SettingsPage({
   const [confirming, setConfirming] = useState(false);
   const [clearText, setClearText] = useState('');
   const [msg, setMsg] = useState<string | null>(null);
+  const timerRef = useRef<number | null>(null);
+  const keptCount = useMemo(() => txs.filter((t) => !t.dropped).length, [txs]);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    };
+  }, []);
 
   const flash = (s: string) => {
     setMsg(s);
-    setTimeout(() => setMsg(null), 2500);
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
+      setMsg(null);
+    }, 2500);
   };
 
-  const stamp = () => new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  const stamp = () => formatDate(Date.now()).replace(/-/g, '');
 
   const exportJson = () => {
     const json = toBackupJson(txs, batches);
@@ -122,7 +134,7 @@ export function SettingsPage({
         {/* 数据概览 */}
         <Card title="数据概览">
           <div className="w-full text-xs text-slate-600">
-            共 <b className="text-slate-900">{txs.length}</b> 条流水、
+            共 <b className="text-slate-900">{keptCount}</b> 条流水、
             <b className="text-slate-900"> {batches.length} </b>次导入。
             备份格式 v{BACKUP_VERSION}。
           </div>
@@ -206,7 +218,7 @@ export function SettingsPage({
                         if (!ok) return;
                         void onRemoveBatch(b.id).then((removed) =>
                           flash(
-                            removed > 0
+                            hasFp
                               ? `已撤销，删除 ${removed} 条流水`
                               : '批次记录已移除（旧批次，无流水可删）',
                           ),

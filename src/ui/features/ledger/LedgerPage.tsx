@@ -60,6 +60,21 @@ export function LedgerPage({ txs, onPatch, onDelete }: Props) {
 
   const summary = useMemo(() => summarizeAmount(visible), [visible]);
 
+  /** 只保留当前筛选结果中仍可见的选中项，避免切换筛选或单行删除后误删不可见流水 */
+  const visibleSelected = useMemo(() => {
+    const visibleIds = new Set(visible.map((t) => t.id));
+    const next = new Set<string>();
+    for (const id of selected) {
+      if (visibleIds.has(id)) next.add(id);
+    }
+    return next;
+  }, [visible, selected]);
+
+  const handleFilterChange = (next: LedgerFilter) => {
+    setFilter(next);
+    setSelected(new Set());
+  };
+
   const toggleSelect = (id: string, checked: boolean) => {
     setSelected((prev) => {
       const next = new Set(prev);
@@ -69,7 +84,7 @@ export function LedgerPage({ txs, onPatch, onDelete }: Props) {
     });
   };
 
-  const allChecked = visible.length > 0 && visible.every((t) => selected.has(t.id));
+  const allChecked = visible.length > 0 && visible.every((t) => visibleSelected.has(t.id));
 
   const toggleAll = () => {
     if (allChecked) setSelected(new Set());
@@ -77,7 +92,7 @@ export function LedgerPage({ txs, onPatch, onDelete }: Props) {
   };
 
   const removeSelected = async () => {
-    const ids = [...selected];
+    const ids = [...visibleSelected];
     if (ids.length === 0) return;
     if (!window.confirm(`确认删除选中的 ${ids.length} 条流水？`)) return;
     await onDelete(ids);
@@ -87,7 +102,7 @@ export function LedgerPage({ txs, onPatch, onDelete }: Props) {
 
   return (
     <div className="flex h-full flex-col">
-      <FilterBar value={filter} years={years} onChange={setFilter} />
+      <FilterBar value={filter} years={years} onChange={handleFilterChange} />
 
       <div className="flex items-center gap-3 border-b border-slate-200 bg-white px-4 py-2 text-xs">
         <span className="text-slate-500">共 {visible.length} 条</span>
@@ -116,10 +131,10 @@ export function LedgerPage({ txs, onPatch, onDelete }: Props) {
             <button
               type="button"
               onClick={() => void removeSelected()}
-              disabled={selected.size === 0}
+              disabled={visibleSelected.size === 0}
               className="btn-danger px-2.5 py-1 text-xs"
             >
-              删除选中（{selected.size}）
+              删除选中（{visibleSelected.size}）
             </button>
           </>
         )}
@@ -139,11 +154,19 @@ export function LedgerPage({ txs, onPatch, onDelete }: Props) {
                 key={tx.id}
                 tx={tx}
                 selectable={selectMode}
-                selected={selected.has(tx.id)}
+                selected={visibleSelected.has(tx.id)}
                 onSelect={toggleSelect}
                 onPatch={onPatch}
                 onDelete={(id) => {
-                  if (window.confirm('确认删除这条流水？')) void onDelete([id]);
+                  if (window.confirm('确认删除这条流水？')) {
+                    setSelected((prev) => {
+                      if (!prev.has(id)) return prev;
+                      const next = new Set(prev);
+                      next.delete(id);
+                      return next;
+                    });
+                    void onDelete([id]);
+                  }
                 }}
               />
             ))}

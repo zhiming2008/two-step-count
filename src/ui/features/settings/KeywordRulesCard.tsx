@@ -6,7 +6,7 @@
  * 明确告知用户：改词不影响已导入流水的分类（那是用户手动确认过的领域）。
  */
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { DEFAULT_KEYWORD_RULES, normalizeWords } from '../../../core/keywordRules';
 import { getCategory } from '../../../core/categories';
 import type { CategoryId } from '../../../core/types';
@@ -27,11 +27,16 @@ export function KeywordRulesCard() {
     }
     return out;
   });
-  const [dirty, setDirty] = useState(false);
+  const isCustomized = useMemo(
+    () =>
+      DEFAULT_KEYWORD_RULES.some(
+        (r) => normalizeWords(draft[r.id] ?? '').join(' ') !== r.words.join(' '),
+      ),
+    [draft],
+  );
 
   const setOne = (id: string, text: string) => {
     setDraft((prev) => ({ ...prev, [id]: text }));
-    setDirty(true);
   };
 
   const save = () => {
@@ -46,7 +51,6 @@ export function KeywordRulesCard() {
     }
     if (changed) saveOverrides(overrides);
     else resetOverrides();
-    setDirty(false);
     return changed;
   };
 
@@ -56,7 +60,6 @@ export function KeywordRulesCard() {
     const out: Record<string, string> = {};
     for (const r of DEFAULT_KEYWORD_RULES) out[r.id] = r.words.join(' ');
     setDraft(out);
-    setDirty(false);
   };
 
   return (
@@ -98,7 +101,7 @@ export function KeywordRulesCard() {
         >
           保存
         </button>
-        <button type="button" className="btn-ghost" onClick={reset} disabled={!dirty}>
+        <button type="button" className="btn-ghost" onClick={reset} disabled={!isCustomized}>
           恢复默认
         </button>
       </div>

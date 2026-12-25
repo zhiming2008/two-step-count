@@ -21,7 +21,7 @@ function matchKeyword(tx: Tx, keyword: string): boolean {
 export function matchQuery(tx: Tx, query: TxQuery): boolean {
   if (!query.includeDropped && tx.dropped) return false;
   if (query.from !== undefined && tx.time < query.from) return false;
-  if (query.to !== undefined && tx.time > query.to) return false;
+  if (query.to !== undefined && tx.time >= query.to) return false;
   if (query.months?.length && !query.months.includes(new Date(tx.time).getMonth() + 1)) {
     return false;
   }
@@ -116,9 +116,13 @@ export function yearMonthQuery(ym: YearMonthFilter): Pick<TxQuery, 'from' | 'to'
   return {};
 }
 
-/** 从流水里提取出现过的年份，倒序。 */
+/** 从有效流水里提取出现过的年份，倒序（排除已剔除条目）。 */
 export function availableYears(txs: Tx[]): number[] {
   const set = new Set<number>();
-  for (const tx of txs) set.add(new Date(tx.time).getFullYear());
+  for (const tx of txs) {
+    if (tx.dropped) continue;
+    const year = new Date(tx.time).getFullYear();
+    if (Number.isFinite(year)) set.add(year);
+  }
   return [...set].sort((a, b) => b - a);
 }

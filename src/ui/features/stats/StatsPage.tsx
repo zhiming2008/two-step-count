@@ -68,6 +68,7 @@ function MonthBars({ months }: { months: ReturnType<typeof summarizeByMonth> }) 
   }
   const maxAbs = months.reduce((m, x) => Math.max(m, x.income, x.expense), 0) || 1;
   const maxH = 120;
+  const multiYear = new Set(months.map((m) => m.key.slice(0, 4))).size > 1;
   return (
     <div className="flex items-end gap-1.5 overflow-x-auto pb-2">
       {months.map((m) => (
@@ -76,15 +77,17 @@ function MonthBars({ months }: { months: ReturnType<typeof summarizeByMonth> }) 
             <div
               className="w-3 rounded-t bg-red-500"
               style={{ height: `${(m.expense / maxAbs) * maxH}px` }}
-              title={`支出 ${formatCents(m.expense)}`}
+              title={`${m.key} 支出 ${formatCents(m.expense)}`}
             />
             <div
               className="w-3 rounded-t bg-emerald-500"
               style={{ height: `${(m.income / maxAbs) * maxH}px` }}
-              title={`收入 ${formatCents(m.income)}`}
+              title={`${m.key} 收入 ${formatCents(m.income)}`}
             />
           </div>
-          <div className="text-[10px] text-slate-500">{m.key.slice(5)}</div>
+          <div className="text-[10px] text-slate-500">
+            {multiYear ? m.key.slice(2) : m.key.slice(5)}
+          </div>
         </div>
       ))}
     </div>
